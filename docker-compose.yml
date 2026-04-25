@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-subs}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-subs_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-subscriptions}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-subs} -d ${POSTGRES_DB:-subscriptions}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "${POSTGRES_PUBLISH_PORT:-5432}:5432"
+    restart: unless-stopped
+
+  migrate:
+    image: migrate/migrate:v4.17.1
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-subs}:${POSTGRES_PASSWORD:-subs_secret}@postgres:5432/${POSTGRES_DB:-subscriptions}?sslmode=disable
+    volumes:
+      - ./migrations:/migrations:ro
+    entrypoint: ["sh", "-c"]
+    command:
+      - 'migrate -path=/migrations -database="$$DATABASE_URL" up'
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: "8080"
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-subs}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-subs_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-subscriptions}
+      POSTGRES_SSLMODE: disable
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+    ports:
+      - "${HTTP_PUBLISH_PORT:-8080}:8080"
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
